@@ -1,0 +1,200 @@
+ <!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>株価・為替ボード（前日比付き）</title>
+  <style>
+    body {
+      font-family: 'Helvetica Neue', Arial, sans-serif;
+      background-color: #f4f5f7;
+      margin: 0;
+      padding: 20px;
+    }
+
+    /* カードを並べるコンテナの設定 */
+    #stock-board {
+      display: block !important; 
+      width: 100%;
+      max-width: 600px;
+      margin: 0 auto;
+    }
+
+    /* 各カードのデザイン（外枠が絶対に潰れないように設定） */
+    .stock-card {
+      display: block !important;
+      background: #ffffff;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      padding: 15px;
+      margin-bottom: 15px;
+      min-height: 110px; /* 前日比が増えたので高さを少し広げました */
+      box-sizing: border-box !important;
+    }
+
+    .stock-code {
+      font-size: 12px;
+      color: #666;
+      margin-bottom: 5px;
+    }
+
+    .stock-name {
+      font-size: 18px;
+      font-weight: bold;
+      color: #333;
+      margin-bottom: 8px;
+    }
+
+    .stock-price-box {
+      font-size: 24px;
+      font-weight: bold;
+      color: #222;
+      margin-bottom: 3px;
+    }
+
+    /* 前日比の表示スタイル */
+    .stock-diff-box {
+      font-size: 14px;
+      font-weight: bold;
+      margin-bottom: 8px;
+    }
+    
+    /* プラス（赤）、マイナス（青）、変わらず（グレー）の色分け */
+    .diff-plus { color: #d93025; }
+    .diff-minus { color: #1a73e8; }
+    .diff-zero { color: #666666; }
+
+    .currency {
+      font-size: 14px;
+      color: #333;
+      margin-left: 4px;
+    }
+
+    .update-time {
+      font-size: 11px;
+      color: #999;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="stock-board"></div>
+
+  <script>
+    // ==========================================
+    // 【最重要】新しく作成した方の「GASウェブアプリURL」
+    // をここに貼り付けてください！
+    // ==========================================
+    const gasWebAppUrl = "https://script.google.com/macros/s/AKfycbzzBeg7mRn8JwAmcZuif1Ul8K2EY44r5uOf_8KgjC-y15-mnx2aEhgBS6VgTqOdeLb1/exec";
+
+    // 表示したい銘柄・為替のリスト
+    const items = [
+        { code: "2330", name: "フォーサイド", market: "東証スタンダード", unit: "円" },
+        { code: "2370", name: "メディネット", market: "東証グロース", unit: "円" },
+        { code: "6656", name: "インスペック", market: "東証スタンダード", unit: "円" },
+        { code: "8086", name: "ニプロ", market: "東証プライム", unit: "円" },
+        { code: "USD",  name: "米ドル / 円", market: "為替（1ドル）", unit: "円" },
+        { code: "CNY100", name: "100円の人民元", market: "為替（100円あたり）", unit: "元" }
+    ];
+
+    // 1. 画面にすべてのカードを初期配置する関数
+    function initBoard() {
+        const board = document.getElementById("stock-board");
+        board.innerHTML = "";
+        
+        items.forEach(item => {
+            const card = document.createElement("div");
+            card.className = "stock-card";
+            
+            let marketText = (item.code === "USD" || item.code === "CNY100") 
+                ? item.market 
+                : item.market + ": " + item.code;
+
+            card.innerHTML = `
+                <div class="stock-code">${marketText}</div>
+                <div class="stock-name">${item.name}</div>
+                <div class="stock-price-box">
+                    <span id="price-${item.code}">-</span><span class="currency">${item.unit}</span>
+                </div>
+                <!-- 前日比を表示する場所 -->
+                <div class="stock-diff-box" id="diff-${item.code}">前日比: -</div>
+                <div class="update-time" id="time-${item.code}">データを読み込み中...</div>
+            `;
+            board.appendChild(card);
+        });
+    }
+
+    // 2. 単発で1つの銘柄データを新しいGASから取得して画面に反映する関数
+    async function fetchSingleItem(item) {
+        try {
+            const urlObj = new URL(gasWebAppUrl);
+            urlObj.searchParams.set("code", item.code);
+
+            const response = await fetch(urlObj.toString());
+            const data = await response.json();
+            
+            const priceEl = document.getElementById("price-" + item.code);
+            const diffEl = document.getElementById("diff-" + item.code);
+            const timeEl = document.getElementById("time-" + item.code);
+
+            if (!priceEl || !diffEl || !timeEl) return;
+
+            if (data.error) {
+                timeEl.innerText = "エラー: " + data.error;
+                return;
+            }
+
+            // 現在値と前日比の表示桁数をきれいに整える
+            let displayPrice = data.price;
+            let displayDiff = data.diff;
+            
+            if (item.code === "USD") {
+                displayPrice = Number(data.price).toFixed(2);
+                displayDiff = Number(data.diff).toFixed(2);
+            } else if (item.code === "CNY100") {
+                displayPrice = Number(data.price).toFixed(4);
+                displayDiff = Number(data.diff).toFixed(4);
+            } else {
+                displayPrice = Number(data.price);
+                displayDiff = Number(data.diff); // 通常の株価は整数
+            }
+
+            priceEl.innerText = displayPrice;
+
+            // 前日比の数値を判定して、「+」マークの付与と色分けを行う
+            const numDiff = Number(data.diff);
+            if (numDiff > 0) {
+                diffEl.innerText = "前日+" + displayDiff;
+                diffEl.className = "stock-diff-box diff-plus";
+            } else if (numDiff < 0) {
+                diffEl.innerText = "前日" + displayDiff; // マイナス符号は自動で付くのでそのまま
+                diffEl.className = "stock-diff-box diff-minus";
+            } else {
+                diffEl.innerText = "前日±0";
+                diffEl.className = "stock-diff-box diff-zero";
+            }
+
+            const now = new Date();
+            timeEl.innerText = "最終更新: " + now.toLocaleTimeString();
+
+        } catch (error) {
+            console.error(item.name + "の取得に失敗:", error);
+            const timeEl = document.getElementById("time-" + item.code);
+            if (timeEl) {
+                timeEl.innerText = "データ取得に失敗しました";
+            }
+        }
+    }
+
+    // 3. 全銘柄を一斉に取得開始する関数（並列処理で一番上が消えるのを防止）
+    function getAllStockPrices() {
+        items.forEach(item => {
+            fetchSingleItem(item);
+        });
+    }
+
+    initBoard();
+    getAllStockPrices();
+  </script>
+</body>
+</html>
